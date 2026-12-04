@@ -1,159 +1,369 @@
-import { useMemo, useRef, useState } from 'react'
-import { Canvas, useFrame } from '@react-three/fiber'
-import { CameraControls, Sparkles, Stars } from '@react-three/drei'
+import { useMemo, useRef } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { Sparkles, Stars } from '@react-three/drei'
 import * as THREE from 'three'
 import type { Bands } from './audio'
 import type { Theme } from './themes'
 
 type WorldProps = { theme: Theme; bands: Bands; onDiscover: (name: string) => void; musicPilot: boolean; isPlaying: boolean }
-type FlybyKind = 'island' | 'train' | 'cloud' | 'laser' | 'planet' | 'ring' | 'crystal' | 'comet' | 'speaker' | 'note' | 'portal' | 'mushroom'
-type FlybyConfig = { kind: FlybyKind; variants: FlybyKind[]; colors: string[]; color: string; x: number; y: number; z: number; size: number; speed: number; spin: number; drift: number; name?: string }
+type Act = 'intro' | 'verse' | 'chorus' | 'drop' | 'breakdown'
 
-const typeSets: Record<string, FlybyKind[]> = {
-  cyberpunk: ['train', 'laser', 'note', 'portal', 'crystal', 'train', 'note', 'comet', 'speaker', 'laser', 'ring', 'note'],
-  dreamscape: ['island', 'cloud', 'note', 'planet', 'ring', 'crystal', 'note', 'island', 'comet', 'cloud', 'note', 'portal'],
-  forest: ['island', 'cloud', 'note', 'mushroom', 'crystal', 'planet', 'island', 'note', 'cloud', 'comet', 'mushroom', 'note'],
-  festival: ['laser', 'speaker', 'train', 'note', 'planet', 'comet', 'cloud', 'portal', 'note', 'laser', 'ring', 'note'],
-  void: ['planet', 'crystal', 'note', 'comet', 'ring', 'laser', 'island', 'note', 'portal', 'planet', 'cloud', 'note'],
-  tropical: ['island', 'cloud', 'note', 'planet', 'ring', 'note', 'island', 'comet', 'mushroom', 'cloud', 'note', 'laser'],
+const rand = (s: number) => { const v = Math.sin(s * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v) }
+
+function fibPoint(i: number, n: number, r: number): [number, number, number] {
+  const phi = Math.acos(1 - (2 * (i + 0.5)) / n)
+  const theta = Math.PI * (1 + Math.sqrt(5)) * i
+  return [r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta)]
 }
 
-const rand = (seed: number) => {
-  const value = Math.sin(seed * 127.1 + 311.7) * 43758.5453
-  return value - Math.floor(value)
+function formationPos(index: number, count: number, act: Act, seed: number): THREE.Vector3 {
+  if (act === 'intro' || act === 'breakdown') {
+    const angle = (index / count) * Math.PI * 2 + seed * 0.3
+    const r = 7 + Math.sin(index * 1.3) * 2
+    return new THREE.Vector3(Math.cos(angle) * r, Math.sin(angle * 2.5) * 2.5, Math.sin(angle) * r * 0.6)
+  }
+  if (act === 'verse') {
+    const t = (index / count) * Math.PI * 5
+    const side = index % 2 === 0 ? 1 : -1
+    return new THREE.Vector3(
+      Math.cos(t + side * Math.PI) * 6,
+      (index / count) * 18 - 9,
+      Math.sin(t + side * Math.PI) * 6,
+    )
+  }
+  if (act === 'chorus') {
+    const [x, y, z] = fibPoint(index, count, 8)
+    return new THREE.Vector3(x, y, z)
+  }
+  // drop: exploded chaos shell
+  const theta = rand(index * 3 + seed) * Math.PI * 2
+  const phi = Math.acos(2 * rand(index * 7 + seed) - 1)
+  const r = 6 + rand(index * 11 + seed) * 9
+  return new THREE.Vector3(r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta))
 }
 
-function makeFlybys(theme: Theme): FlybyConfig[] {
-  const kinds = typeSets[theme.id] ?? typeSets.void
-  const colors = [theme.primary, theme.secondary, theme.accent, theme.glow, '#fff3ca']
-  return Array.from({ length: 72 }, (_, index) => ({
-    kind: kinds[index % kinds.length],
-    variants: kinds,
-    colors,
-    color: colors[Math.floor(rand(index + theme.name.length * 11) * colors.length)],
-    x: (rand(index * 3 + 2) - 0.5) * (index % 5 === 0 ? 36 : 88),
-    y: (rand(index * 7 + 8) - 0.5) * (index % 4 === 0 ? 26 : 54),
-    z: -112 + index * 1.65,
-    size: 0.55 + rand(index * 5 + 12) * 1.65,
-    speed: 0.72 + rand(index * 9 + 19) * 0.8,
-    spin: (rand(index * 13 + 31) - 0.5) * 1.8,
-    drift: 0.25 + rand(index * 17 + 4) * 1.6,
-    name: index < theme.objects.length ? theme.objects[index].name : undefined,
-  }))
+// ── Act Detector ─────────────────────────────────────────────────────────────
+function useActDetector(bands: Bands, isPlaying: boolean) {
+  const historyRef = useRef<number[]>([])
+  const actRef = useRef<Act>('intro')
+  const cooldownRef = useRef(0)
+
+  useFrame((_, delta) => {
+    cooldownRef.current = Math.max(0, cooldownRef.current - delta)
+    const history = historyRef.current
+    history.push(bands.energy)
+    if (history.length > 90) history.shift()
+
+    if (!isPlaying) { actRef.current = 'intro'; return }
+    if (cooldownRef.current > 0) return
+
+    const avg = history.reduce((a, b) => a + b, 0) / Math.max(history.length, 1)
+    const e = bands.energy
+    let next: Act
+
+    if (bands.beat && e > avg * 1.65 && e > 0.42) { next = 'drop'; cooldownRef.current = 1.5 }
+    else if (e > 0.35) next = 'chorus'
+    else if (e < avg * 0.45 && avg > 0.18) next = 'breakdown'
+    else if (e < 0.08) next = 'intro'
+    else next = 'verse'
+
+    actRef.current = next
+  })
+
+  return actRef
 }
 
-function NoteShape({ color }: { color: string }) {
-  const flagPath = useMemo(() => new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.12, 0.56, 0), new THREE.Vector3(0.55, 0.48, 0), new THREE.Vector3(0.42, 0.18, 0), new THREE.Vector3(0.25, 0.08, 0),
-  ]), [])
-  return <group>
-    <mesh position={[-0.12, -0.32, 0]} scale={[0.27, 0.17, 0.12]}><sphereGeometry args={[1, 18, 14]} /><meshStandardMaterial color={color} emissive={color} emissiveIntensity={2.2} /></mesh>
-    <mesh position={[0.1, 0.12, 0]}><boxGeometry args={[0.075, 0.95, 0.07]} /><meshStandardMaterial color={color} emissive={color} emissiveIntensity={2.4} /></mesh>
-    <mesh><tubeGeometry args={[flagPath, 16, 0.07, 7, false]} /><meshStandardMaterial color={color} emissive={color} emissiveIntensity={2.2} /></mesh>
-  </group>
+// ── Camera Director ───────────────────────────────────────────────────────────
+function CameraDirector({ bands, actRef, isPlaying }: { bands: Bands; actRef: React.MutableRefObject<Act>; isPlaying: boolean }) {
+  const { camera } = useThree()
+  const angleRef = useRef(0)
+  const tiltRef = useRef(0)
+  const radiusRef = useRef(22)
+  const heightRef = useRef(2)
+  const shakeRef = useRef(new THREE.Vector3())
+  const targetPos = useMemo(() => new THREE.Vector3(0, 2, 22), [])
+  const lookAt = useMemo(() => new THREE.Vector3(0, 0, 0), [])
+
+  useFrame((_, delta) => {
+    const act = actRef.current
+    const baseSpeed = isPlaying ? 0.07 + bands.tempo * 0.00025 : 0.022
+    angleRef.current += delta * baseSpeed * (1 + bands.energy * 1.8)
+    tiltRef.current += delta * 0.18
+
+    const targetRadius = act === 'drop' ? 11 : act === 'chorus' ? 14 : act === 'breakdown' ? 28 : act === 'verse' ? 18 : 22
+    const targetHeight = act === 'drop' ? 5 : act === 'chorus' ? 3 : act === 'breakdown' ? -3 : act === 'verse' ? 2 : 1
+
+    radiusRef.current += (targetRadius - radiusRef.current) * delta * 1.4
+    heightRef.current += (targetHeight - heightRef.current) * delta * 1.4
+
+    targetPos.set(
+      Math.sin(angleRef.current) * radiusRef.current,
+      heightRef.current + Math.sin(tiltRef.current * 0.35) * 3,
+      Math.cos(angleRef.current) * radiusRef.current,
+    )
+
+    if (bands.beat) {
+      shakeRef.current.set(
+        (Math.random() - 0.5) * (0.15 + bands.bass * 0.55),
+        (Math.random() - 0.5) * 0.12,
+        (Math.random() - 0.5) * 0.08,
+      )
+    }
+    shakeRef.current.multiplyScalar(0.8)
+
+    camera.position.lerp(targetPos, delta * 2.4)
+    camera.position.add(shakeRef.current)
+    camera.lookAt(lookAt)
+  })
+
+  return null
 }
 
-function ObjectForm({ kind, color, bands }: { kind: FlybyKind; color: string; bands: Bands }) {
-  const glow = 0.8 + bands.treble * 2.8 + (bands.beat ? 2 : 0)
-  const shell = <meshStandardMaterial color={color} emissive={color} emissiveIntensity={glow} metalness={0.42} roughness={0.24} />
+// ── Formation Member ──────────────────────────────────────────────────────────
+const SHAPE_TYPES = ['box', 'oct', 'sphere', 'torus', 'cone', 'tall-oct', 'knot'] as const
 
-  if (kind === 'island') return <group>
-    <mesh scale={[1.85, 0.5, 1.65]}><sphereGeometry args={[1, 24, 18]} /><meshStandardMaterial color="#6bba82" emissive={color} emissiveIntensity={0.42 + bands.mid} flatShading /></mesh>
-    <mesh position={[0, -1.25, 0]} rotation={[Math.PI, 0, 0]}><coneGeometry args={[1.2, 2.5, 7]} /><meshStandardMaterial color="#514b73" roughness={0.88} flatShading /></mesh>
-    {[-0.8, 0.65].map((x, i) => <group key={i} position={[x, 0.45, i ? -0.2 : 0.5]}><mesh position={[0, 0.4, 0]}><cylinderGeometry args={[0.05, 0.08, 0.8, 6]} /><meshStandardMaterial color="#76513e" /></mesh><mesh position={[0, 0.95, 0]}><coneGeometry args={[0.38, 1, 7]} /><meshStandardMaterial color={i ? '#7ee19c' : '#55b884'} emissive={color} emissiveIntensity={0.4} flatShading /></mesh></group>)}
-    <mesh position={[0, 0.62, 0]}><torusGeometry args={[2.15, 0.025 + bands.bass * 0.08, 8, 52]} /><meshBasicMaterial color={color} /></mesh>
-  </group>
-  if (kind === 'train') return <group>
-    {[0, 1, 2].map((car) => <group key={car} position={[0, 0, -car * 2.25]}>
-      <mesh><boxGeometry args={[1.75, 1.22, 2.05]} />{shell}</mesh>
-      <mesh position={[0, 0.36, 0.05]}><boxGeometry args={[1.35, 0.34, 1.62]} /><meshBasicMaterial color={color} transparent opacity={0.86} /></mesh>
-      {[-0.52, 0, 0.52].map((x) => <mesh key={x} position={[x, -0.66, 0]} rotation={[Math.PI / 2, 0, 0]}><cylinderGeometry args={[0.18, 0.18, 0.11, 12]} /><meshStandardMaterial color="#10121f" metalness={0.8} /></mesh>)}
-    </group>)}
-    <mesh position={[0, 0.05, 3.15]}><boxGeometry args={[1.8, 0.56, 0.16]} />{shell}</mesh>
-    <pointLight position={[0, 0.2, 3.4]} color="#fff4c9" intensity={8 + (bands.beat ? 10 : 0)} distance={16} />
-  </group>
-  if (kind === 'cloud') return <group>
-    {Array.from({ length: 9 }, (_, i) => <mesh key={i} position={[(i % 3 - 1) * 0.85, Math.floor(i / 3) * 0.46 + Math.sin(i * 3) * 0.22, Math.cos(i * 2) * 0.3]} scale={[0.82 + (i % 2) * 0.22, 0.62 + (i % 3) * 0.12, 0.7]}><sphereGeometry args={[1, 16, 12]} /><meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.45 + bands.treble * 2} transparent opacity={0.64} roughness={1} /></mesh>)}
-    <Sparkles count={12} scale={[4, 2.2, 2.7]} size={3.5} speed={1 + bands.mid * 2} color={color} />
-  </group>
-  if (kind === 'laser') return <group rotation={[0.25, 0.1, 0.45]}>
-    {[-1, 0, 1].map((offset) => <group key={offset} position={[offset * 0.34, 0, 0]}><mesh rotation={[Math.PI / 2, 0, 0]}><cylinderGeometry args={[0.035 + bands.treble * 0.04, 0.035, 12, 8]} /><meshBasicMaterial color={color} /></mesh><mesh><torusGeometry args={[0.3 + Math.abs(offset) * 0.2 + (bands.beat ? 0.35 : 0), 0.025, 6, 32]} /><meshBasicMaterial color={offset ? '#ffffff' : color} /></mesh></group>)}
-    <pointLight color={color} intensity={5 + bands.treble * 10} distance={12} />
-  </group>
-  if (kind === 'planet') return <group>
-    <mesh><sphereGeometry args={[1.45, 32, 24]} />{shell}</mesh>
-    <mesh rotation={[0.45, 0.25, -0.32]}><torusGeometry args={[2.05, 0.09, 10, 64]} /><meshBasicMaterial color={color} /></mesh>
-    <mesh position={[2.2, 0.15, -0.4]}><sphereGeometry args={[0.24, 16, 12]} /><meshStandardMaterial color="#fff1c3" emissive={color} emissiveIntensity={2} /></mesh>
-    <pointLight color={color} intensity={5 + bands.energy * 8} distance={12} />
-  </group>
-  if (kind === 'ring' || kind === 'portal') return <group rotation={[0.18, 0.15, 0.3]}>
-    <mesh><torusGeometry args={[kind === 'portal' ? 1.55 : 1.05, kind === 'portal' ? 0.11 : 0.055, 12, 72]} />{shell}</mesh>
-    <mesh rotation={[0, 0, Math.PI / 2]}><torusGeometry args={[kind === 'portal' ? 1.2 : 0.76, 0.025 + (bands.beat ? 0.04 : 0), 8, 60]} /><meshBasicMaterial color={color} transparent opacity={0.8} /></mesh>
-    {kind === 'portal' && <mesh><circleGeometry args={[1.35, 48]} /><meshBasicMaterial color={color} transparent opacity={0.13 + bands.energy * 0.16} side={THREE.DoubleSide} /></mesh>}
-  </group>
-  if (kind === 'crystal') return <group rotation={[0.25, 0.2, 0.1]}><mesh scale={[0.78, 1.9, 0.72]}><octahedronGeometry args={[1, 0]} />{shell}</mesh><mesh rotation={[0, 0, Math.PI / 2]}><torusGeometry args={[1.15, 0.035, 7, 40]} /><meshBasicMaterial color={color} /></mesh></group>
-  if (kind === 'comet') return <group rotation={[0.2, 0.1, -0.35]}><mesh position={[0, 0, 2.4]}><sphereGeometry args={[0.65, 20, 16]} />{shell}</mesh><mesh position={[0, 0, -2.2]} rotation={[Math.PI / 2, 0, 0]}><cylinderGeometry args={[0.02, 0.62, 5.2, 16, 1, true]} /><meshBasicMaterial color={color} transparent opacity={0.36} side={THREE.DoubleSide} /></mesh><Sparkles count={10} scale={[2.4, 2.4, 5]} size={3.4} speed={2} color={color} /></group>
-  if (kind === 'speaker') return <group><mesh><cylinderGeometry args={[0.85, 0.95, 1.5, 12]} />{shell}</mesh>{[0.24, 0.55].map((r) => <mesh key={r} position={[0, 0, 0.78]}><torusGeometry args={[r, 0.06, 8, 32]} /><meshBasicMaterial color={color} /></mesh>)}<mesh position={[0, 0, 0.8]}><circleGeometry args={[0.55 + bands.bass * 0.16, 28]} /><meshStandardMaterial color="#151525" emissive={color} emissiveIntensity={1 + bands.bass * 3 + (bands.beat ? 2 : 0)} /></mesh></group>
-  if (kind === 'mushroom') return <group><mesh position={[0, -0.25, 0]}><cylinderGeometry args={[0.18, 0.26, 1.5, 9]} /><meshStandardMaterial color="#d7c9bc" /></mesh><mesh position={[0, 0.54, 0]} scale={[0.9, 0.54, 0.82]}><sphereGeometry args={[1, 20, 14]} /><meshStandardMaterial color={color} emissive={color} emissiveIntensity={glow} /></mesh><Sparkles count={16} scale={[2.4, 1.4, 2.4]} size={3} speed={1.5} color={color} /></group>
-  return <NoteShape color={color} />
-}
-
-function Flyby({ config, bands, isPlaying, musicPilot, onDiscover }: { config: FlybyConfig; bands: Bands; isPlaying: boolean; musicPilot: boolean; onDiscover: (name: string) => void }) {
+function FormationMember({ index, count, actRef, bands, color, seed }: {
+  index: number; count: number; actRef: React.MutableRefObject<Act>; bands: Bands; color: string; seed: number
+}) {
   const ref = useRef<THREE.Group>(null)
-  const lap = useRef(0)
-  const spawned = useRef({ x: config.x, y: config.y })
-  const [kind, setKind] = useState(config.kind)
-  const [color, setColor] = useState(config.color)
+  const homeRef = useRef(new THREE.Vector3())
+  const prevActRef = useRef<Act | null>(null)
+  const posRef = useMemo(() => new THREE.Vector3(), [])
+  const scaleVec = useMemo(() => new THREE.Vector3(1, 1, 1), [])
+
   useFrame((state, delta) => {
     const group = ref.current
     if (!group) return
-    const musicSpeed = isPlaying && musicPilot ? 5 + bands.tempo * 0.095 + bands.energy * 11 + (bands.beat ? 4 : 0) : 2.1
-    group.position.z += Math.min(delta, 0.05) * musicSpeed * config.speed
-    group.position.x = spawned.current.x + Math.sin(state.clock.elapsedTime * 0.28 + config.x) * config.drift
-    group.position.y = spawned.current.y + Math.cos(state.clock.elapsedTime * 0.24 + config.y) * config.drift * 0.55
-    group.rotation.x += delta * config.spin * 0.42
-    group.rotation.y += delta * (config.spin + 0.12 + bands.mid * 0.5)
-    group.rotation.z += delta * config.spin * 0.7
-    const pulse = 1 + bands.bass * 0.09 + (bands.beat ? 0.13 : 0)
-    group.scale.setScalar(config.size * pulse)
-    if (group.position.z > 24) {
-      lap.current += 1
-      const spread = lap.current % 3 === 0 ? 38 : 84
-      const heightSpread = lap.current % 3 === 0 ? 24 : 50
-      spawned.current = { x: (rand(lap.current * 51 + config.z) - 0.5) * spread, y: (rand(lap.current * 73 + config.x) - 0.5) * heightSpread }
-      group.position.z = -112 - rand(lap.current * 19 + config.y) * 12
-      setKind(config.variants[Math.floor(rand(lap.current * 29 + config.speed) * config.variants.length)])
-      setColor(config.colors[Math.floor(rand(lap.current * 37 + config.drift) * config.colors.length)])
+    const act = actRef.current
+
+    if (act !== prevActRef.current) {
+      prevActRef.current = act
+      homeRef.current.copy(formationPos(index, count, act, seed))
     }
+
+    const t = state.clock.elapsedTime
+    const burst = bands.beat ? 1 + bands.bass * 0.75 : 1
+    posRef.copy(homeRef.current).multiplyScalar(burst)
+    posRef.x += Math.sin(t * 0.38 + index * 0.9) * 0.45
+    posRef.y += Math.cos(t * 0.28 + index * 0.72) * 0.32
+
+    group.position.lerp(posRef, delta * (bands.beat ? 11 : 3.8))
+    group.rotation.x += delta * (0.22 + bands.mid * 0.52)
+    group.rotation.y += delta * (0.16 + bands.treble * 0.72)
+
+    const pulse = 1 + bands.bass * 0.12 + (bands.beat ? 0.24 : 0)
+    scaleVec.setScalar(pulse)
+    group.scale.lerp(scaleVec, delta * 8)
   })
-  return <group ref={ref} position={[config.x, config.y, config.z]} onClick={(event) => { event.stopPropagation(); if (config.name) onDiscover(config.name) }} onPointerOver={() => { if (config.name) document.body.style.cursor = 'pointer' }} onPointerOut={() => { document.body.style.cursor = 'default' }}>
-    <ObjectForm kind={kind} color={color} bands={bands} />
-    {config.name && <mesh visible={false}><sphereGeometry args={[1.4, 8, 8]} /><meshBasicMaterial /></mesh>}
-  </group>
+
+  const glow = 0.6 + bands.treble * 2.4 + (bands.beat ? 2.4 : 0)
+  const mat = <meshStandardMaterial color={color} emissive={color} emissiveIntensity={glow} metalness={0.5} roughness={0.2} />
+  const shape = SHAPE_TYPES[(index + Math.floor(rand(index * 3 + seed) * 7)) % 7]
+
+  return (
+    <group ref={ref}>
+      {shape === 'box' && <mesh>{mat}<boxGeometry args={[1, 1, 1]} /></mesh>}
+      {shape === 'oct' && <mesh>{mat}<octahedronGeometry args={[0.75]} /></mesh>}
+      {shape === 'sphere' && <mesh>{mat}<sphereGeometry args={[0.6, 14, 10]} /></mesh>}
+      {shape === 'torus' && <mesh>{mat}<torusGeometry args={[0.52, 0.22, 7, 22]} /></mesh>}
+      {shape === 'cone' && <mesh>{mat}<coneGeometry args={[0.52, 1.2, 7]} /></mesh>}
+      {shape === 'tall-oct' && <mesh scale={[0.65, 1.9, 0.6]}>{mat}<octahedronGeometry args={[0.75]} /></mesh>}
+      {shape === 'knot' && <mesh>{mat}<torusKnotGeometry args={[0.42, 0.14, 60, 7]} /></mesh>}
+    </group>
+  )
 }
 
-function SpaceScene({ theme, bands, onDiscover, musicPilot, isPlaying }: WorldProps) {
-  const flybys = useMemo(() => makeFlybys(theme), [theme])
-  const ring = useRef<THREE.Mesh>(null)
-  useFrame((_, delta) => { if (ring.current) { ring.current.rotation.z += delta * (0.08 + bands.mid * 0.2); ring.current.scale.setScalar(1 + bands.bass * 0.07 + (bands.beat ? 0.16 : 0)) } })
-  const nebulae = useMemo(() => Array.from({ length: 9 }, (_, i) => ({ x: (rand(i + theme.name.length) - 0.5) * 175, y: (rand(i * 3 + 4) - 0.5) * 90, z: -35 - i * 19, scale: 15 + rand(i * 7 + 8) * 22, color: [theme.primary, theme.secondary, theme.glow][i % 3] })), [theme])
+// ── Formation ─────────────────────────────────────────────────────────────────
+function Formation({ actRef, bands, theme }: { actRef: React.MutableRefObject<Act>; bands: Bands; theme: Theme }) {
+  const COUNT = 28
+  const seed = theme.name.length * 7
+  const memberColors = [theme.primary, theme.secondary, theme.accent, theme.glow]
+  return <>
+    {Array.from({ length: COUNT }, (_, i) => (
+      <FormationMember key={i} index={i} count={COUNT} actRef={actRef} bands={bands} color={memberColors[i % memberColors.length]} seed={seed} />
+    ))}
+  </>
+}
+
+// ── Beat Burst ────────────────────────────────────────────────────────────────
+const BURST_COUNT = 48
+
+function BeatBurst({ bands, theme }: { bands: Bands; theme: Theme }) {
+  const ref = useRef<THREE.InstancedMesh>(null)
+  const positions = useRef(Array.from({ length: BURST_COUNT }, () => new THREE.Vector3()))
+  const velocities = useRef(Array.from({ length: BURST_COUNT }, () => new THREE.Vector3()))
+  const lives = useRef(new Float32Array(BURST_COUNT))
+  const nextSlot = useRef(0)
+  const prevBeat = useRef(false)
+  const dummy = useMemo(() => new THREE.Object3D(), [])
+
+  useFrame((_, delta) => {
+    const mesh = ref.current
+    if (!mesh) return
+
+    if (bands.beat && !prevBeat.current) {
+      const count = Math.floor(5 + bands.bass * 12)
+      for (let n = 0; n < count; n++) {
+        const slot = nextSlot.current % BURST_COUNT
+        const theta = Math.random() * Math.PI * 2
+        const phi = Math.acos(2 * Math.random() - 1)
+        const speed = 10 + bands.energy * 22
+        velocities.current[slot].set(
+          speed * Math.sin(phi) * Math.cos(theta),
+          speed * Math.cos(phi),
+          speed * Math.sin(phi) * Math.sin(theta),
+        )
+        positions.current[slot].set(0, 0, 0)
+        lives.current[slot] = 1.0
+        nextSlot.current++
+      }
+    }
+    prevBeat.current = bands.beat
+
+    for (let i = 0; i < BURST_COUNT; i++) {
+      const life = lives.current[i]
+      if (life > 0) {
+        positions.current[i].addScaledVector(velocities.current[i], delta)
+        velocities.current[i].multiplyScalar(0.92)
+        lives.current[i] = Math.max(0, life - delta * 1.6)
+      }
+      dummy.position.copy(positions.current[i])
+      dummy.scale.setScalar(life > 0 ? 0.08 + life * 0.28 : 0.001)
+      dummy.updateMatrix()
+      mesh.setMatrixAt(i, dummy.matrix)
+    }
+    mesh.instanceMatrix.needsUpdate = true
+  })
+
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, BURST_COUNT]}>
+      <sphereGeometry args={[1, 7, 5]} />
+      <meshStandardMaterial color={theme.primary} emissive={theme.glow} emissiveIntensity={4} />
+    </instancedMesh>
+  )
+}
+
+// ── Core Object ───────────────────────────────────────────────────────────────
+function CoreObject({ bands, theme }: { bands: Bands; theme: Theme }) {
+  const groupRef = useRef<THREE.Group>(null)
+  const ring1Ref = useRef<THREE.Mesh>(null)
+  const ring2Ref = useRef<THREE.Mesh>(null)
+  const scaleVec = useMemo(() => new THREE.Vector3(1, 1, 1), [])
+
+  useFrame((state, delta) => {
+    const group = groupRef.current
+    if (!group) return
+    const t = state.clock.elapsedTime
+
+    group.rotation.y += delta * (0.18 + bands.energy * 0.9)
+    group.rotation.x = Math.sin(t * 0.22) * 0.18
+
+    const s = 1 + bands.bass * 0.42 + (bands.beat ? 0.52 : 0)
+    scaleVec.setScalar(s)
+    group.scale.lerp(scaleVec, delta * 9)
+
+    if (ring1Ref.current) ring1Ref.current.rotation.z += delta * (0.28 + bands.mid * 0.65)
+    if (ring2Ref.current) ring2Ref.current.rotation.x += delta * (0.18 + bands.treble * 0.5)
+  })
+
+  const glow = 1.2 + bands.energy * 3.5 + (bands.beat ? 2.2 : 0)
+
+  return (
+    <group ref={groupRef}>
+      <mesh>
+        <sphereGeometry args={[1.3, 32, 24]} />
+        <meshStandardMaterial color={theme.primary} emissive={theme.primary} emissiveIntensity={glow} metalness={0.3} roughness={0.25} />
+      </mesh>
+      <mesh ref={ring1Ref} rotation={[Math.PI / 3, 0, 0]}>
+        <torusGeometry args={[2.6, 0.065, 8, 72]} />
+        <meshBasicMaterial color={theme.glow} transparent opacity={0.55 + bands.energy * 0.4} />
+      </mesh>
+      <mesh ref={ring2Ref}>
+        <torusGeometry args={[3.6, 0.028, 6, 72]} />
+        <meshBasicMaterial color={theme.secondary} transparent opacity={0.38} />
+      </mesh>
+      <pointLight color={theme.primary} intensity={10 + bands.energy * 28 + (bands.beat ? 18 : 0)} distance={45} />
+      <pointLight color={theme.glow} intensity={5 + bands.bass * 14} distance={28} position={[0, 4, 0]} />
+    </group>
+  )
+}
+
+// ── Beat Light Flash ──────────────────────────────────────────────────────────
+function BeatLight({ bands, theme }: { bands: Bands; theme: Theme }) {
+  const lightRef = useRef<THREE.PointLight>(null)
+  const intensityRef = useRef(0)
+
+  useFrame((_, delta) => {
+    if (!lightRef.current) return
+    if (bands.beat && bands.bass > 0.45) intensityRef.current = 40 + bands.bass * 60
+    intensityRef.current = Math.max(0, intensityRef.current - delta * 180)
+    lightRef.current.intensity = intensityRef.current
+  })
+
+  return <pointLight ref={lightRef} color={theme.accent} intensity={0} distance={80} />
+}
+
+// ── Nebulae Layer ─────────────────────────────────────────────────────────────
+function NebulaeLayer({ bands, theme }: { bands: Bands; theme: Theme }) {
+  const meshRefs = useRef<(THREE.Mesh | null)[]>([])
+  const nebulae = useMemo(() => Array.from({ length: 8 }, (_, i) => ({
+    x: (rand(i + theme.name.length) - 0.5) * 150,
+    y: (rand(i * 3 + 4) - 0.5) * 75,
+    z: -38 - i * 14,
+    scale: 20 + rand(i * 7 + 8) * 24,
+    rot: i * 0.6,
+    color: ([theme.primary, theme.secondary, theme.glow] as string[])[i % 3],
+  })), [theme])
+
+  useFrame(() => {
+    nebulae.forEach((_n, i) => {
+      const mesh = meshRefs.current[i]
+      if (!mesh) return
+      const mat = mesh.material as THREE.MeshBasicMaterial
+      mat.opacity = 0.045 + bands.energy * 0.055
+    })
+  })
+
+  return <>
+    {nebulae.map((n, i) => (
+      <mesh key={i} ref={el => { meshRefs.current[i] = el }} position={[n.x, n.y, n.z]} scale={[n.scale, n.scale * 0.5, 1]} rotation={[0, 0, n.rot]}>
+        <planeGeometry args={[2, 2]} />
+        <meshBasicMaterial color={n.color} transparent opacity={0.045} blending={THREE.AdditiveBlending} depthWrite={false} />
+      </mesh>
+    ))}
+  </>
+}
+
+// ── Music Video Scene ─────────────────────────────────────────────────────────
+function MusicVideoScene({ theme, bands, isPlaying }: WorldProps) {
+  const actRef = useActDetector(bands, isPlaying)
+
   return <>
     <color attach="background" args={[theme.sky]} />
-    <Stars radius={260} depth={190} count={6200} factor={4.4} saturation={0.9} fade speed={0.16 + bands.treble * 1.5} />
-    <ambientLight intensity={0.8 + bands.energy * 0.55} />
-    <pointLight position={[0, 0, 12]} color={theme.primary} intensity={18 + bands.energy * 20 + (bands.beat ? 14 : 0)} distance={100} />
-    <Sparkles count={420} scale={[120, 78, 145]} position={[0, 0, -48]} size={2.4 + bands.treble * 2.2} speed={0.38 + bands.energy * 1.2} color={theme.secondary} opacity={0.72} />
-    <Sparkles count={150} scale={[56, 38, 72]} position={[0, 0, -27]} size={1.9 + bands.mid * 1.4} speed={0.72 + bands.energy * 1.4} color={theme.accent} opacity={0.62} />
-    {nebulae.map((nebula, i) => <mesh key={i} position={[nebula.x, nebula.y, nebula.z]} scale={[nebula.scale, nebula.scale * 0.55, 1]} rotation={[0, 0, i * 0.57]}><planeGeometry args={[2, 2]} /><meshBasicMaterial color={nebula.color} transparent opacity={0.055 + bands.energy * 0.035} blending={THREE.AdditiveBlending} depthWrite={false} /></mesh>)}
-    <mesh ref={ring} position={[0, 0, -9]}><torusGeometry args={[4.2, 0.045 + bands.bass * 0.07, 8, 128]} /><meshBasicMaterial color={theme.primary} transparent opacity={0.55 + bands.energy * 0.4} /></mesh>
-    <mesh position={[0, 0, -9.05]}><torusGeometry args={[6.2, 0.025, 7, 128]} /><meshBasicMaterial color={theme.secondary} transparent opacity={0.48} /></mesh>
-    {flybys.map((config, index) => <Flyby key={`${theme.id}-${index}`} config={config} bands={bands} isPlaying={isPlaying} musicPilot={musicPilot} onDiscover={onDiscover} />)}
+    <Stars radius={240} depth={180} count={5500} factor={4} saturation={0.9} fade speed={0.18 + bands.treble * 1.1} />
+    <ambientLight intensity={0.55 + bands.energy * 0.5} />
+
+    <NebulaeLayer bands={bands} theme={theme} />
+
+    <Sparkles count={280} scale={[75, 50, 95]} size={1.8 + bands.treble * 2.2} speed={0.28 + bands.energy * 1.1} color={theme.secondary} opacity={0.65} />
+    <Sparkles count={120} scale={[35, 25, 45]} size={1.4 + bands.mid * 1.8} speed={0.5 + bands.energy * 1.5} color={theme.accent} opacity={0.55} />
+
+    <CoreObject bands={bands} theme={theme} />
+    <Formation actRef={actRef} bands={bands} theme={theme} />
+    <BeatBurst bands={bands} theme={theme} />
+    <BeatLight bands={bands} theme={theme} />
+    <CameraDirector bands={bands} actRef={actRef} isPlaying={isPlaying} />
   </>
 }
 
 export default function World(props: WorldProps) {
-  return <Canvas dpr={[1, 1.5]} camera={{ position: [0, 0.8, 20], fov: 58, near: 0.1, far: 400 }} gl={{ antialias: true, alpha: false }}>
-    <SpaceScene {...props} />
-    <CameraControls makeDefault minDistance={8} maxDistance={70} minPolarAngle={0.25} maxPolarAngle={2.8} smoothTime={0.7} dollySpeed={1.1} truckSpeed={1.4} />
-  </Canvas>
+  return (
+    <Canvas
+      dpr={[1, 1.5]}
+      camera={{ position: [0, 2, 22], fov: 60, near: 0.1, far: 400 }}
+      gl={{ antialias: true, alpha: false }}
+    >
+      <MusicVideoScene {...props} />
+    </Canvas>
+  )
 }
