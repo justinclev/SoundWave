@@ -72,7 +72,6 @@ function AppWorld({ onBack }: { onBack: () => void }) {
   const [sensitivity, setSensitivity] = useState(1.5)
   const [musicPilot, setMusicPilot] = useState(true)
   const [beatsToTravel, setBeatsToTravel] = useState(0)
-  const [traveling, setTraveling] = useState(false)
   const [trackQuery, setTrackQuery] = useState('electronic')
   const [trackResults, setTrackResults] = useState<ArchiveTrack[]>([])
   const [searchingTracks, setSearchingTracks] = useState(false)
@@ -88,9 +87,8 @@ function AppWorld({ onBack }: { onBack: () => void }) {
   const [selectedTrack, setSelectedTrack] = useState<ArchiveTrack | null>(null)
   const beatCountRef = useRef(0)
   const beatEdgeRef = useRef(false)
-  const travelTimerRef = useRef<number | undefined>(undefined)
 
-  useEffect(() => () => { void audioContextRef.current?.close(); window.clearTimeout(travelTimerRef.current) }, [])
+  useEffect(() => () => { void audioContextRef.current?.close() }, [])
 
   useEffect(() => {
     if (!isPlaying || !audioRef.current) return
@@ -129,9 +127,6 @@ function AppWorld({ onBack }: { onBack: () => void }) {
   const travelToTheme = useCallback((next: Theme) => {
     if (next.id === theme.id) return
     setTheme(next)
-    setTraveling(true)
-    window.clearTimeout(travelTimerRef.current)
-    travelTimerRef.current = window.setTimeout(() => setTraveling(false), 950)
   }, [theme.id])
 
   useEffect(() => {
@@ -190,7 +185,7 @@ function AppWorld({ onBack }: { onBack: () => void }) {
 
   const discover = useCallback((name: string) => setDiscovery({ title: name, note: discoveryNotes[name] ?? 'This little world has more to say. Keep listening.' }), [])
   const formatted = (date: number) => durationLabel(date)
-  return <main className={`world-app ${traveling ? 'traveling' : ''}`} style={{ '--theme-primary': theme.primary, '--theme-secondary': theme.secondary, '--theme-accent': theme.accent } as CSSProperties}>
+  return <main className="world-app" style={{ '--theme-primary': theme.primary, '--theme-secondary': theme.secondary, '--theme-accent': theme.accent } as CSSProperties}>
     <header className="world-header">
       <button className="brand header-brand" onClick={onBack}><span className="brand-mark"><Waves size={19} /></span><span>soundwave<span className="brand-light">world</span></span></button>
       <div className="world-header-center"><span className="live-dot" /> PRIVATE LISTENING ROOM</div>
@@ -201,7 +196,6 @@ function AppWorld({ onBack }: { onBack: () => void }) {
         <div className="scene-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> YOUR WORLD, RIGHT NOW</div><h1>{theme.name}<span className="heading-period">.</span></h1><p>{theme.description}</p></div><div className="mood-pill"><Sparkles size={13} /> {theme.mood}</div></div>
         <div className="scene-frame">
           <Suspense fallback={<div className="scene-loading"><LoaderCircle size={20} className="spinner" /><span>MAKING A LITTLE WORLD…</span></div>}><World theme={theme} bands={bands} onDiscover={(name) => discover(name)} musicPilot={musicPilot} isPlaying={isPlaying} /></Suspense>
-          <AnimatePresence>{traveling && <motion.div className="world-hop" initial={{ opacity: 0, scale: 1.3, rotate: -5 }} animate={{ opacity: [0, 1, 0], scale: [1.3, 1, 0.86], rotate: [-5, 0, 4] }} exit={{ opacity: 0 }} transition={{ duration: .9 }}><span>WHOOSH!!</span><small>NEW WORLD AHEAD</small></motion.div>}</AnimatePresence>
           <div className="scene-vignette" />
           <div className="scene-corner scene-top-left"><span className="tiny-dot" /> {trackName === 'No track loaded' ? 'WAITING FOR A TRACK' : 'SOUND IS IN THE AIR'}</div>
           <div className="scene-corner scene-top-right">DRAG TO LOOK <span>·</span> MIDDLE DRAG TO ROAM <span>·</span> SCROLL TO ZOOM</div>
