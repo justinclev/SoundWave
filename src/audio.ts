@@ -2,25 +2,30 @@ export type Bands = { bass: number; mid: number; treble: number; energy: number;
 
 export const quietBands: Bands = { bass: 0, mid: 0, treble: 0, energy: 0, beat: false }
 
-export function readBands(analyser: AnalyserNode, previousEnergy: number, lastBeatAt: number): { bands: Bands; lastBeatAt: number } {
+export function readBands(analyser: AnalyserNode, previousEnergy: number, lastBeatAt: number, sensitivity = 1.5): { bands: Bands; lastBeatAt: number } {
   const values = new Uint8Array(analyser.frequencyBinCount)
   analyser.getByteFrequencyData(values)
-  const average = (start: number, end: number) => {
-    let sum = 0
-    let count = 0
-    for (let i = start; i < Math.min(end, values.length); i += 1) {
-      sum += values[i]
+  const hzPerBin = analyser.context.sampleRate / analyser.fftSize
+  const average = (lowHz: number, highHz: number) => {
+    const start = Math.max(1, Math.floor(lowHz / hzPerBin))
+    const end = Math.min(values.length, Math.ceil(highHz / hzPerBin))
+    let sum = 0, peak = 0, count = 0
+    for (let i = start; i < end; i += 1) {
+      const value = values[i] / 255
+      sum += value
+      peak = Math.max(peak, value)
       count += 1
     }
-    return count ? sum / count / 255 : 0
+    // Blend average and peak so short transients remain visible between analysis frames.
+    return count ? sum / count * 0.62 + peak * 0.38 : 0
   }
-  // FFT bins are approximately 21.5 Hz apart at a 44.1 kHz sample rate.
-  const bass = average(1, 12)
-  const mid = average(12, 93)
-  const treble = average(93, 512)
+  const boost = (value: number, multiplier: number) => Math.min(1, Math.pow(value * sensitivity * multiplier, 0.78))
+  const bass = boost(average(35, 180), 4.8)
+  const mid = boost(average(180, 2500), 4.2)
+  const treble = boost(average(2500, 12000), 3.7)
   const energy = bass * 0.5 + mid * 0.32 + treble * 0.18
   const now = performance.now()
-  const beat = energy > Math.max(0.105, previousEnergy * 1.42) && now - lastBeatAt > 300
+  const beat = bass > Math.max(0.28, previousEnergy * 0.9) && now - lastBeatAt > 240
   return {
     bands: { bass, mid, treble, energy, beat },
     lastBeatAt: beat ? now : lastBeatAt,

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowDown, AudioLines, ChevronDown, Disc3, Heart, Info, Layers3, LoaderCircle, Pause, Play, RotateCcw, Search, Settings2, Sparkles, Volume2, VolumeX, Waves, X } from 'lucide-react'
+import { ArrowDown, AudioLines, ChevronDown, Disc3, Heart, Info, Layers3, LoaderCircle, Pause, Play, RotateCcw, Search, Settings2, Sparkles, Volume2, VolumeX, Waves, X, ArrowLeft, ArrowRight } from 'lucide-react'
 import { readBands, quietBands, type Bands } from './audio'
 import { initialTheme, themes, type Theme } from './themes'
 import { suggestTheme } from './themeEngine'
@@ -69,6 +69,10 @@ function AppWorld({ onBack }: { onBack: () => void }) {
   const [bands, setBands] = useState<Bands>(quietBands)
   const [discovery, setDiscovery] = useState<Discovery>(null)
   const [soundOn, setSoundOn] = useState(true)
+  const [sensitivity, setSensitivity] = useState(1.5)
+  const [musicPilot, setMusicPilot] = useState(false)
+  const [beatsToTravel, setBeatsToTravel] = useState(0)
+  const [traveling, setTraveling] = useState(false)
   const [trackQuery, setTrackQuery] = useState('electronic')
   const [trackResults, setTrackResults] = useState<ArchiveTrack[]>([])
   const [searchingTracks, setSearchingTracks] = useState(false)
@@ -81,8 +85,11 @@ function AppWorld({ onBack }: { onBack: () => void }) {
   const energyRef = useRef(0)
   const lastBeatRef = useRef(0)
   const [selectedTrack, setSelectedTrack] = useState<ArchiveTrack | null>(null)
+  const beatCountRef = useRef(0)
+  const beatEdgeRef = useRef(false)
+  const travelTimerRef = useRef<number | undefined>(undefined)
 
-  useEffect(() => () => { void audioContextRef.current?.close() }, [])
+  useEffect(() => () => { void audioContextRef.current?.close(); window.clearTimeout(travelTimerRef.current) }, [])
 
   useEffect(() => {
     if (!isPlaying || !audioRef.current) return
@@ -93,7 +100,9 @@ function AppWorld({ onBack }: { onBack: () => void }) {
         const context = new AudioContextClass()
         const analyser = context.createAnalyser()
         analyser.fftSize = 2048
-        analyser.smoothingTimeConstant = 0.72
+        analyser.smoothingTimeConstant = 0.55
+        analyser.minDecibels = -82
+        analyser.maxDecibels = -18
         const source = context.createMediaElementSource(audioRef.current!)
         source.connect(analyser)
         analyser.connect(context.destination)
@@ -105,7 +114,7 @@ function AppWorld({ onBack }: { onBack: () => void }) {
       timer = window.setInterval(() => {
         const analyser = analyserRef.current
         if (!analyser) return
-        const result = readBands(analyser, energyRef.current, lastBeatRef.current)
+        const result = readBands(analyser, energyRef.current, lastBeatRef.current, sensitivity)
         energyRef.current = result.bands.energy
         lastBeatRef.current = result.lastBeatAt
         setBands(result.bands)
@@ -113,7 +122,34 @@ function AppWorld({ onBack }: { onBack: () => void }) {
     }
     void startAnalysis()
     return () => window.clearInterval(timer)
-  }, [isPlaying])
+  }, [isPlaying, sensitivity])
+
+  const travelToTheme = useCallback((next: Theme) => {
+    if (next.id === theme.id) return
+    setTheme(next)
+    setTraveling(true)
+    window.clearTimeout(travelTimerRef.current)
+    travelTimerRef.current = window.setTimeout(() => setTraveling(false), 950)
+  }, [theme.id])
+
+  useEffect(() => {
+    if (!isPlaying || !musicPilot) { beatEdgeRef.current = bands.beat; return }
+    if (bands.beat && !beatEdgeRef.current) {
+      beatCountRef.current += 1
+      const progress = beatCountRef.current % 12
+      setBeatsToTravel(progress)
+      if (progress === 0) {
+        const index = themes.findIndex((item) => item.id === theme.id)
+        travelToTheme(themes[(index + 1) % themes.length])
+      }
+    }
+    beatEdgeRef.current = bands.beat
+  }, [bands.beat, isPlaying, musicPilot, theme.id, travelToTheme])
+
+  const stepWorld = (direction: number) => {
+    const index = themes.findIndex((item) => item.id === theme.id)
+    travelToTheme(themes[(index + direction + themes.length) % themes.length])
+  }
 
   const togglePlayback = async () => {
     const audio = audioRef.current
@@ -152,7 +188,7 @@ function AppWorld({ onBack }: { onBack: () => void }) {
 
   const discover = useCallback((name: string) => setDiscovery({ title: name, note: discoveryNotes[name] ?? 'This little world has more to say. Keep listening.' }), [])
   const formatted = (date: number) => durationLabel(date)
-  return <main className="world-app" style={{ '--theme-primary': theme.primary, '--theme-secondary': theme.secondary, '--theme-accent': theme.accent } as CSSProperties}>
+  return <main className={`world-app ${traveling ? 'traveling' : ''}`} style={{ '--theme-primary': theme.primary, '--theme-secondary': theme.secondary, '--theme-accent': theme.accent } as CSSProperties}>
     <header className="world-header">
       <button className="brand header-brand" onClick={onBack}><span className="brand-mark"><Waves size={19} /></span><span>soundwave<span className="brand-light">world</span></span></button>
       <div className="world-header-center"><span className="live-dot" /> PRIVATE LISTENING ROOM</div>
@@ -162,7 +198,8 @@ function AppWorld({ onBack }: { onBack: () => void }) {
       <section className="scene-column">
         <div className="scene-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> YOUR WORLD, RIGHT NOW</div><h1>{theme.name}<span className="heading-period">.</span></h1><p>{theme.description}</p></div><div className="mood-pill"><Sparkles size={13} /> {theme.mood}</div></div>
         <div className="scene-frame">
-          <Suspense fallback={<div className="scene-loading"><LoaderCircle size={20} className="spinner" /><span>MAKING A LITTLE WORLD…</span></div>}><World theme={theme} bands={bands} onDiscover={(name) => discover(name)} /></Suspense>
+          <Suspense fallback={<div className="scene-loading"><LoaderCircle size={20} className="spinner" /><span>MAKING A LITTLE WORLD…</span></div>}><World theme={theme} bands={bands} onDiscover={(name) => discover(name)} musicPilot={musicPilot} /></Suspense>
+          <AnimatePresence>{traveling && <motion.div className="world-hop" initial={{ opacity: 0, scale: 1.3, rotate: -5 }} animate={{ opacity: [0, 1, 0], scale: [1.3, 1, 0.86], rotate: [-5, 0, 4] }} exit={{ opacity: 0 }} transition={{ duration: .9 }}><span>WHOOSH!!</span><small>NEW WORLD AHEAD</small></motion.div>}</AnimatePresence>
           <div className="scene-vignette" />
           <div className="scene-corner scene-top-left"><span className="tiny-dot" /> {trackName === 'No track loaded' ? 'WAITING FOR A TRACK' : 'SOUND IS IN THE AIR'}</div>
           <div className="scene-corner scene-top-right">DRAG TO ORBIT <span>·</span> SCROLL TO ZOOM</div>
@@ -171,6 +208,7 @@ function AppWorld({ onBack }: { onBack: () => void }) {
           <AnimatePresence>{discovery && <motion.div className="discovery-card" initial={{ opacity: 0, y: 10, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8 }}><button onClick={() => setDiscovery(null)} aria-label="Close discovery"><X size={14} /></button><span className="discovery-symbol">✳</span><small>A LITTLE DISCOVERY</small><b>{discovery.title}</b><p>{discovery.note}</p></motion.div>}</AnimatePresence>
           <div className="scene-controls"><span className="scene-help"><span>01</span> CLICK THE LITTLE THINGS</span><div className="control-dots"><i /><i /><i /></div></div>
         </div>
+        <div className="ride-controls"><button aria-label="Previous world" onClick={() => stepWorld(-1)}><ArrowLeft size={15} /></button><div className="ride-world"><small>YOUR NEXT STOP</small><b>{theme.name}</b><span>{themes.findIndex((item) => item.id === theme.id) + 1} / {themes.length}</span></div><button className="ride-next" onClick={() => stepWorld(1)}>NEXT WORLD <ArrowRight size={14} /></button></div>
         <section className="player-card">
           <div className="track-art"><Disc3 size={25} strokeWidth={1.4} /></div>
           <div className="track-info"><div className="track-title">{trackName}</div><div className="track-subtitle">{audioUrl ? selectedTrack?.creator || 'Open music stream' : 'Pick a track from the free library'}</div></div>
@@ -183,11 +221,13 @@ function AppWorld({ onBack }: { onBack: () => void }) {
       </section>
       <aside className="side-panel">
         <div className="panel-title-row"><div><div className="eyebrow">MAKE IT YOURS</div><h2>Set the scene</h2></div><button className="icon-button panel-settings" title="World settings"><Settings2 size={16} /></button></div>
-        <div className="ai-suggestion"><span className="ai-star"><Sparkles size={14} /></span><div><b>Let the song choose</b><small>SONG-INSPIRED · RULE-BASED</small></div><button className="suggest-button" title="Suggest a scene" onClick={() => setTheme(suggestTheme(trackName))}><Sparkles size={15} /></button></div>
+        <div className="ai-suggestion"><span className="ai-star"><Sparkles size={14} /></span><div><b>Let the song choose</b><small>SONG-INSPIRED · RULE-BASED</small></div><button className="suggest-button" title="Suggest a scene" onClick={() => travelToTheme(suggestTheme(trackName))}><Sparkles size={15} /></button></div>
+        <div className={`pilot-card ${musicPilot ? 'pilot-on' : ''}`}><div className="pilot-copy"><span className="pilot-symbol">✦</span><div><b>MUSIC PILOT</b><small>{musicPilot ? `WORLD HOP IN ${12 - beatsToTravel} BEATS` : 'LET THE BEAT DRIVE'}</small></div></div><button className="pilot-toggle" onClick={() => { setMusicPilot(!musicPilot); beatCountRef.current = 0; setBeatsToTravel(0) }}>{musicPilot ? 'ON' : 'OFF'}</button>{musicPilot && <div className="beat-track">{Array.from({ length: 12 }, (_, i) => <i key={i} className={i < beatsToTravel ? 'beat-lit' : ''} />)}</div>}</div>
         <div className="section-label"><span>WORLDS</span><span>{String(themes.length).padStart(2, '0')} PLACES</span></div>
-        <div className="theme-list">{themes.map((item, index) => <button key={item.id} className={`theme-option ${theme.id === item.id ? 'selected' : ''}`} onClick={() => setTheme(item)}><span className={`theme-thumb thumb-${item.id}`} style={{ '--swatch': item.primary, '--swatch-2': item.secondary } as CSSProperties}><span>{['◒', '✳', '❋', '✦', '◉', '☼'][index]}</span></span><span className="theme-text"><b>{item.name}</b><small>{item.mood}</small></span><span className="theme-select-dot">{theme.id === item.id && <i />}</span></button>)}</div>
+        <div className="theme-list">{themes.map((item, index) => <button key={item.id} className={`theme-option ${theme.id === item.id ? 'selected' : ''}`} onClick={() => travelToTheme(item)}><span className={`theme-thumb thumb-${item.id}`} style={{ '--swatch': item.primary, '--swatch-2': item.secondary } as CSSProperties}><span>{['◒', '✳', '❋', '✦', '◉', '☼'][index]}</span></span><span className="theme-text"><b>{item.name}</b><small>{item.mood}</small></span><span className="theme-select-dot">{theme.id === item.id && <i />}</span></button>)}</div>
         <button className="theme-more" onClick={() => setThemeOpen(!themeOpen)}>{themeOpen ? 'All six worlds are here' : 'Every world has a different rhythm'} <ChevronDown size={14} className={themeOpen ? 'turned' : ''} /></button>
         <div className="panel-divider" />
+        <div className="sensitivity-card"><div className="sensitivity-head"><div><b>Sound sensitivity</b><small>HOW HARD THE MUSIC HITS</small></div><strong>{sensitivity.toFixed(1)}×</strong></div><input aria-label="Sound sensitivity" type="range" min="0.6" max="2.8" step="0.1" value={sensitivity} onChange={(event) => setSensitivity(Number(event.target.value))} /><div className="sensitivity-scale"><span>GENTLE</span><span>FULL SEND</span></div></div>
         <div className="objects-heading"><div><div className="eyebrow">HIDDEN IN THE SCENE</div><h3>Little discoveries</h3></div><Layers3 size={17} /></div>
         <p className="objects-copy">Wander around. Tap something glowing. There are a few surprises waiting.</p>
         <div className="discovery-progress"><div className="discovery-icons"><span>✳</span><span>◉</span><span>⌁</span></div><div><b>5 things to find</b><small>Curiosity looks good on you.</small></div><span className="progress-arrow">↗</span></div>
