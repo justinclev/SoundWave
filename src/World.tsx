@@ -5,16 +5,26 @@ import * as THREE from 'three'
 import type { Bands } from './audio'
 import type { Theme } from './themes'
 
-type WorldProps = { theme: Theme; bands: Bands; onDiscover: (name: string) => void; musicPilot: boolean }
+type WorldProps = { theme: Theme; bands: Bands; onDiscover: (name: string) => void; musicPilot: boolean; isPlaying: boolean }
 type Point = [number, number, number]
 
 const cameraStops: Record<string, { position: Point; target: Point }> = {
-  cyberpunk: { position: [8, 6, 8], target: [0, 0.2, 0] },
-  dreamscape: { position: [8, 8, 11], target: [0, 0.2, 0] },
-  forest: { position: [10, 7, 8], target: [0, 0.25, 0] },
-  festival: { position: [9, 5, 10], target: [0, 0.6, -0.5] },
-  void: { position: [9, 8, 11], target: [0, 0.4, 0] },
-  tropical: { position: [9, 6, 10], target: [0, 0.2, 0] },
+  cyberpunk: { position: [36, 24, 36], target: [0, 0.2, 0] },
+  dreamscape: { position: [36, 30, 44], target: [0, 0.2, 0] },
+  forest: { position: [42, 28, 36], target: [0, 0.25, 0] },
+  festival: { position: [40, 22, 42], target: [0, 0.6, -2] },
+  void: { position: [42, 32, 46], target: [0, 0.4, 0] },
+  tropical: { position: [40, 26, 42], target: [0, 0.2, 0] },
+}
+
+const worldSpan = 4
+const flightPaths: Record<string, Point[]> = {
+  cyberpunk: [[36, 24, 36], [27, 14, 12], [8, 11, -20], [-20, 16, -32], [-39, 19, -3], [-24, 13, 35], [12, 17, 42]],
+  dreamscape: [[36, 30, 44], [32, 23, 18], [8, 18, -12], [-29, 28, -8], [-39, 25, -36], [0, 34, -48], [35, 24, -18]],
+  forest: [[42, 28, 36], [35, 19, 12], [9, 13, -6], [-25, 20, -23], [-43, 28, 10], [-15, 17, 58], [31, 23, 54]],
+  festival: [[40, 22, 42], [37, 17, 12], [12, 16, -24], [-5, 19, -63], [-54, 23, -49], [-80, 22, 8], [-38, 16, 77]],
+  void: [[42, 32, 46], [28, 21, 14], [0, 17, -35], [-44, 26, -24], [-60, 32, 30], [0, 19, 76], [52, 31, 52]],
+  tropical: [[40, 26, 42], [34, 17, 12], [7, 14, -26], [-39, 22, -14], [-54, 20, 38], [0, 16, 70], [51, 24, 30]],
 }
 
 function CityTower({ position, height, color, bands }: { position: Point; height: number; color: string; bands: Bands }) {
@@ -41,10 +51,16 @@ function CyberpunkLandscape({ theme, bands }: { theme: Theme; bands: Bands }) {
     { p: [3.8, -0.22, -2.8], h: 4.3, c: theme.secondary }, { p: [4, -0.22, 1.4], h: 2.8, c: theme.primary },
     { p: [-4, -0.22, 2.4], h: 2.4, c: theme.accent }, { p: [2.8, -0.22, -4], h: 2, c: theme.primary },
   ]
+  const horizonTowers = Array.from({ length: 28 }, (_, index) => {
+    const angle = index / 28 * Math.PI * 2
+    return { p: [Math.cos(angle) * 8.2, -0.22, Math.sin(angle) * 7.2] as Point, h: 2.5 + ((index * 17) % 8) * 0.82, c: [theme.primary, theme.secondary, theme.accent][index % 3] }
+  })
   return <group>
-    <mesh position={[0, -0.36, 0]}><boxGeometry args={[9, 0.42, 8]} /><meshStandardMaterial color="#17182b" metalness={0.55} roughness={0.42} /></mesh>
-    <mesh position={[0, -0.135, 0]}><boxGeometry args={[8.8, 0.02, 7.8]} /><meshBasicMaterial color={theme.secondary} wireframe transparent opacity={0.72} /></mesh>
+    <mesh position={[0, -0.36, 0]}><boxGeometry args={[22, 0.42, 20]} /><meshStandardMaterial color="#17182b" metalness={0.55} roughness={0.42} /></mesh>
+    <mesh position={[0, -0.135, 0]}><boxGeometry args={[21.5, 0.02, 19.5]} /><meshBasicMaterial color={theme.secondary} wireframe transparent opacity={0.35} /></mesh>
+    <gridHelper args={[21, 21, theme.secondary, '#25243b']} position={[0, -0.11, 0]} />
     {towers.map((tower, index) => <CityTower key={index} position={tower.p} height={tower.h} color={tower.c} bands={bands} />)}
+    {horizonTowers.map((tower, index) => <CityTower key={`horizon-${index}`} position={tower.p} height={tower.h} color={tower.c} bands={bands} />)}
     <mesh ref={sign} position={[0, 2.5, -3.2]}><boxGeometry args={[2.8, 1.55, 0.2]} /><meshStandardMaterial color="#211027" emissive={theme.primary} emissiveIntensity={0.9 + bands.treble * 2.6} metalness={0.35} /></mesh>
     <mesh position={[0, 2.5, -3.07]}><planeGeometry args={[2.25, 0.92]} /><meshBasicMaterial color={theme.primary} /></mesh>
     <mesh position={[0, 1.95, -3.08]}><boxGeometry args={[0.045, 0.9, 0.04]} /><meshBasicMaterial color={theme.secondary} /></mesh>
@@ -77,6 +93,11 @@ function DreamscapeLandscape({ theme, bands }: { theme: Theme; bands: Bands }) {
     <FloatingIsland position={[-2.4, -0.45, 0]} scale={[3.05, 0.62, 2.35]} color="#c5a7d7" bands={bands} tilt={-0.08} />
     <FloatingIsland position={[2.9, -0.9, -1.4]} scale={[2.25, 0.48, 1.8]} color="#8d83c2" bands={bands} tilt={0.1} />
     <FloatingIsland position={[0.7, 1.0, -3.5]} scale={[1.15, 0.32, 0.95]} color="#eab8d6" bands={bands} tilt={0.03} />
+    {Array.from({ length: 8 }, (_, i) => {
+      const angle = i * Math.PI / 4 + 0.2
+      const distance = 6.5 + (i % 3) * 1.45
+      return <FloatingIsland key={`far-island-${i}`} position={[Math.cos(angle) * distance, -0.4 + (i % 3) * 0.75, Math.sin(angle) * distance]} scale={[1.45 + (i % 2) * 0.4, 0.34, 1.15 + (i % 3) * 0.2]} color={['#8578bd', '#b28fca', '#6f83bd'][i % 3]} bands={bands} tilt={Math.sin(angle) * 0.1} />
+    })}
     <Cloud position={[-3.5, 2.1, -4]} speed={0.16 + bands.mid * 0.6} opacity={0.45} color="#b7b2ed" />
     <Cloud position={[3.8, 2.5, -3.5]} speed={0.22 + bands.mid * 0.7} opacity={0.38} color="#f4a8d0" />
     {[[-2.3, 0.2, 0.3], [2.5, 0.1, -1.6], [0.5, 1.6, -3.4], [3.3, 0.6, 1.2]].map((p, index) => <mesh key={index} position={p as Point}><sphereGeometry args={[0.28 + index * 0.05, 16, 12]} /><meshStandardMaterial color={[theme.primary, theme.secondary, theme.accent, theme.glow][index]} emissive={[theme.primary, theme.secondary, theme.accent, theme.glow][index]} emissiveIntensity={0.65 + bands.treble * 2} /></mesh>)}
@@ -94,7 +115,7 @@ function Pine({ position, height, color, bands }: { position: Point; height: num
 
 function ForestLandscape({ bands }: { bands: Bands }) {
   const ground = useMemo(() => {
-    const geometry = new THREE.PlaneGeometry(11, 11, 40, 40)
+    const geometry = new THREE.PlaneGeometry(40, 40, 80, 80)
     const p = geometry.attributes.position
     for (let i = 0; i < p.count; i += 1) {
       const x = p.getX(i), z = p.getY(i)
@@ -109,10 +130,17 @@ function ForestLandscape({ bands }: { bands: Bands }) {
     { p: [-1.9, 0, 4], h: 2.25, c: '#397b51' }, { p: [2.4, 0, 3.7], h: 2.8, c: '#2b6745' },
     { p: [-4.4, 0, 0], h: 2.1, c: '#286440' }, { p: [4.3, 0, 0.1], h: 2.2, c: '#397b51' },
   ]
+  const distantGrove = Array.from({ length: 76 }, (_, i) => {
+    const angle = i * 2.39996
+    const radius = 5.2 + Math.sqrt(i / 76) * 14.5
+    return { p: [Math.cos(angle) * radius, 0, Math.sin(angle) * radius] as Point, h: 2.3 + (i * 7 % 13) * 0.22, c: ['#244f3d', '#2e6749', '#397451'][i % 3] }
+  })
   return <group>
     <mesh geometry={ground} position={[0, -0.35, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow><meshStandardMaterial color="#214b37" roughness={1} flatShading /></mesh>
     <mesh position={[0, -0.05, 0]} scale={[1.8, 0.2, 1.5]}><sphereGeometry args={[1, 24, 16]} /><meshStandardMaterial color="#467454" /></mesh>
     {pines.map((tree, i) => <Pine key={i} position={tree.p} height={tree.h} color={tree.c} bands={bands} />)}
+    {distantGrove.map((tree, i) => <Pine key={`grove-${i}`} position={tree.p} height={tree.h} color={tree.c} bands={bands} />)}
+    <mesh position={[0, -0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}><ringGeometry args={[13, 15, 100]} /><meshBasicMaterial color="#b99d62" transparent opacity={0.34} side={THREE.DoubleSide} /></mesh>
     {Array.from({ length: 14 }, (_, i) => {
       const angle = i * Math.PI * 2 / 14, radius = 1.8 + (i % 2) * 0.14
       return <mesh key={i} position={[Math.cos(angle) * radius, 0.1, Math.sin(angle) * radius]}><sphereGeometry args={[0.09 + bands.treble * 0.08, 10, 10]} /><meshBasicMaterial color={i % 2 ? '#a9ff7a' : '#5cf0c8'} /></mesh>
@@ -135,8 +163,16 @@ function FestivalLandscape({ theme, bands }: { theme: Theme; bands: Bands }) {
   const screen = useRef<THREE.Mesh>(null)
   useFrame((_, delta) => { if (screen.current) screen.current.rotation.y += delta * (0.025 + bands.mid * 0.2) })
   return <group>
-    <mesh position={[0, -0.45, 0]}><cylinderGeometry args={[5.2, 5.55, 0.46, 64]} /><meshStandardMaterial color="#211a2a" metalness={0.35} roughness={0.62} /></mesh>
-    <mesh position={[0, -0.2, 0]}><circleGeometry args={[4.9, 64]} /><meshBasicMaterial color="#4b3854" wireframe transparent opacity={0.8} /></mesh>
+    <mesh position={[0, -0.45, 0]}><cylinderGeometry args={[24, 26, 0.46, 96]} /><meshStandardMaterial color="#211a2a" metalness={0.35} roughness={0.62} /></mesh>
+    <mesh position={[0, -0.2, 0]}><circleGeometry args={[23.5, 96]} /><meshBasicMaterial color="#4b3854" wireframe transparent opacity={0.45} /></mesh>
+    {Array.from({ length: 24 }, (_, i) => {
+      const angle = i / 24 * Math.PI * 2
+      const radius = 18
+      return <group key={`light-pylon-${i}`} position={[Math.cos(angle) * radius, 0, Math.sin(angle) * radius]}>
+        <mesh position={[0, 2.2, 0]}><cylinderGeometry args={[0.12, 0.18, 4.4, 8]} /><meshStandardMaterial color="#292238" metalness={0.5} /></mesh>
+        <pointLight position={[0, 4.3, 0]} color={i % 2 ? theme.primary : theme.secondary} intensity={1.4 + bands.treble * 3 + (bands.beat ? 3 : 0)} distance={10} />
+      </group>
+    })}
     <mesh position={[0, 0.15, -3.5]}><boxGeometry args={[4.2, 2.5, 0.7]} /><meshStandardMaterial color="#23182e" metalness={0.65} /></mesh>
     <mesh ref={screen} position={[0, 1.15, -3.1]}><boxGeometry args={[3.5, 1.8, 0.08]} /><meshStandardMaterial color={theme.primary} emissive={theme.primary} emissiveIntensity={0.4 + bands.treble * 3.5 + (bands.beat ? 2 : 0)} /></mesh>
     {[-2.65, 2.65].map((x) => <group key={x} position={[x, 0.1, -2.8]}>
@@ -159,9 +195,16 @@ function VoidLandscape({ theme, bands }: { theme: Theme; bands: Bands }) {
     { p: [-3.4, 1, 2.3], s: [0.8, 1.1, 1.1], color: '#34264c' }, { p: [3.4, -1.2, 2.6], s: [1.5, 0.6, 1], color: '#26213d' },
     { p: [0, -2.1, -4], s: [2.1, 0.4, 1.2], color: '#262344' },
   ]
+  const farRocks = Array.from({ length: 34 }, (_, i) => {
+    const angle = i * 2.39996
+    const distance = 7 + (i % 5) * 1.7
+    const size = 0.5 + (i % 4) * 0.33
+    return { p: [Math.cos(angle) * distance, Math.sin(angle * 2) * 2.4, Math.sin(angle) * distance] as Point, s: [size * 1.4, size, size * 0.85] as Point }
+  })
   return <group>
     <Stars radius={50} depth={35} count={1800} factor={4} saturation={0.8} fade speed={0.2 + bands.treble * 2.4} />
     {rocks.map((rock, i) => <mesh key={i} position={rock.p} scale={rock.s} rotation={[i * 0.3, i * 0.4, i * 0.2]}><icosahedronGeometry args={[1, 1]} /><meshStandardMaterial color={rock.color} roughness={0.85} flatShading /></mesh>)}
+    {farRocks.map((rock, i) => <mesh key={`far-rock-${i}`} position={rock.p} scale={rock.s} rotation={[i * 0.33, i * 0.51, i * 0.21]}><dodecahedronGeometry args={[1, 1]} /><meshStandardMaterial color={i % 2 ? '#24213f' : '#332748'} emissive={i % 7 === 0 ? theme.primary : '#000000'} emissiveIntensity={0.35 + bands.treble} roughness={0.83} flatShading /></mesh>)}
     <group ref={blackHole} position={[0, 0.8, -0.6]}>
       <mesh><sphereGeometry args={[0.82, 32, 32]} /><meshBasicMaterial color="#070611" /></mesh>
       <mesh rotation={[0.3, 0, 0.2]}><torusGeometry args={[1.5, 0.08 + bands.bass * 0.14, 12, 100]} /><meshBasicMaterial color={theme.primary} /></mesh>
@@ -185,10 +228,10 @@ function TropicalLandscape({ bands, theme }: { bands: Bands; theme: Theme }) {
   const water = useRef<THREE.Mesh>(null)
   useFrame((state) => { if (water.current) { water.current.scale.set(1 + bands.bass * 0.08, 1, 1 + bands.bass * 0.08); water.current.rotation.z = state.clock.elapsedTime * 0.008 } })
   return <group>
-    <mesh position={[0, -1.35, 0]} rotation={[-Math.PI / 2, 0, 0]}><planeGeometry args={[200, 200]} /><meshStandardMaterial color="#092e48" metalness={0.45} roughness={0.22} /></mesh>
-    <mesh ref={water} position={[0, -1.05, 0]} rotation={[-Math.PI / 2, 0, 0]}><circleGeometry args={[6.4, 80]} /><meshBasicMaterial color={theme.secondary} wireframe transparent opacity={0.35 + bands.treble * 0.35} /></mesh>
-    <mesh position={[0, -0.45, 0]} scale={[5.2, 0.82, 3.6]}><sphereGeometry args={[1, 40, 28]} /><meshStandardMaterial color="#d3a872" roughness={1} /></mesh>
-    <mesh position={[0, -0.32, 0]} scale={[4.8, 0.74, 3.25]}><sphereGeometry args={[1, 32, 24]} /><meshStandardMaterial color="#e2c18b" roughness={0.94} /></mesh>
+    <mesh position={[0, -1.35, 0]} rotation={[-Math.PI / 2, 0, 0]}><planeGeometry args={[1000, 1000]} /><meshStandardMaterial color="#092e48" metalness={0.45} roughness={0.22} /></mesh>
+    <mesh ref={water} position={[0, -1.05, 0]} rotation={[-Math.PI / 2, 0, 0]}><circleGeometry args={[27, 120]} /><meshBasicMaterial color={theme.secondary} wireframe transparent opacity={0.35 + bands.treble * 0.35} /></mesh>
+    <mesh position={[0, -0.45, 0]} scale={[20.8, 0.82, 14.4]}><sphereGeometry args={[1, 48, 32]} /><meshStandardMaterial color="#d3a872" roughness={1} /></mesh>
+    <mesh position={[0, -0.32, 0]} scale={[19.2, 0.74, 13]}><sphereGeometry args={[1, 40, 28]} /><meshStandardMaterial color="#e2c18b" roughness={0.94} /></mesh>
     <Palm position={[-3.1, -0.05, -1.6]} bands={bands} color="#318667" />
     <Palm position={[3.4, -0.08, 1.2]} bands={bands} color="#3a9b6e" />
     <Palm position={[2.4, -0.05, -2.5]} bands={bands} color="#286f61" />
@@ -262,10 +305,12 @@ function SoundWave({ theme, bands, radius, band }: { theme: Theme; bands: Bands;
   return <primitive object={line} />
 }
 
-function Scene({ theme, bands, onDiscover, musicPilot }: WorldProps) {
+function Scene({ theme, bands, onDiscover, musicPilot, isPlaying }: WorldProps) {
   const root = useRef<THREE.Group>(null)
   const controls = useRef<CameraControlsInstance>(null)
   const entrance = useRef(1)
+  const flightProgress = useRef(0)
+  const flightCurve = useMemo(() => new THREE.CatmullRomCurve3(flightPaths[theme.id].map((point) => new THREE.Vector3(...point)), true, 'catmullrom', 0.35), [theme.id])
   const positions: Record<string, Point[]> = {
     cyberpunk: [[-1.7, 0.15, -0.5], [1.4, 0.12, 0.9], [-0.1, 0.25, 2.1], [-3.1, 0.15, 1.7], [3.1, 0.1, -0.8]],
     dreamscape: [[-2.4, 0.15, 0.2], [2.6, 0.4, -1.5], [0.6, 1.35, -3.2], [-1.5, 0.95, -0.5], [3.2, 0.9, 1.1]],
@@ -277,25 +322,32 @@ function Scene({ theme, bands, onDiscover, musicPilot }: WorldProps) {
   const route = cameraStops[theme.id]
   useEffect(() => {
     entrance.current = 0
+    flightProgress.current = 0
     controls.current?.setLookAt(...route.position, ...route.target, true)
   }, [theme.id])
   useFrame((state, delta) => {
     entrance.current = Math.min(1, entrance.current + delta * 1.25)
     const progress = 1 - Math.pow(1 - entrance.current, 3)
     if (root.current) {
-      root.current.scale.setScalar(0.7 + progress * 0.3 + bands.bass * 0.045 + (bands.beat ? 0.11 : 0))
+      const pulse = 0.7 + progress * 0.3 + bands.bass * 0.045 + (bands.beat ? 0.11 : 0)
+      root.current.scale.set(worldSpan * pulse, pulse, worldSpan * pulse)
       root.current.rotation.y = (1 - progress) * 2.7 + Math.sin(state.clock.elapsedTime * 0.18) * (0.018 + bands.mid * 0.035)
       root.current.position.y = (1 - progress) * -1.5 + Math.sin(state.clock.elapsedTime * 0.85) * (0.025 + bands.bass * 0.1)
     }
-    if (musicPilot && controls.current) {
-      const spin = delta * (0.09 + bands.bass * 0.65 + (bands.beat ? 1.4 : 0))
-      controls.current.rotate(spin, Math.sin(state.clock.elapsedTime * 0.4) * delta * (0.025 + bands.mid * 0.06), false)
+    if (musicPilot && isPlaying && controls.current) {
+      // Tempo sets the forward travel rate; energy and each kick add a little surge.
+      const tempoRate = bands.tempo / 60
+      const energySurge = 0.72 + bands.energy * 0.8 + (bands.beat ? 0.22 : 0)
+      flightProgress.current = (flightProgress.current + Math.min(delta, 0.05) * tempoRate * 0.0065 * energySurge) % 1
+      const cameraPosition = flightCurve.getPointAt(flightProgress.current)
+      const lookAhead = flightCurve.getPointAt((flightProgress.current + 0.022) % 1)
+      controls.current.setLookAt(cameraPosition.x, cameraPosition.y, cameraPosition.z, lookAhead.x, lookAhead.y, lookAhead.z, false)
     }
   })
   const objectPositions = positions[theme.id]
   const ambient = theme.id === 'forest' ? '#c9ffd3' : theme.id === 'tropical' ? '#ffe4c1' : '#c8d4ff'
   const below = theme.id === 'forest' ? '#142f25' : theme.id === 'tropical' ? '#092431' : '#151323'
-  const fogFar = theme.id === 'void' ? 32 : theme.id === 'dreamscape' ? 30 : 22
+  const fogFar = theme.id === 'void' ? 190 : theme.id === 'dreamscape' ? 165 : 145
   return <>
     <color attach="background" args={[theme.sky]} />
     <fog attach="fog" args={[theme.sky, 10, fogFar]} />
@@ -309,16 +361,19 @@ function Scene({ theme, bands, onDiscover, musicPilot }: WorldProps) {
       <Ground theme={theme} bands={bands} />
       <SoundWave theme={theme} bands={bands} radius={2.65} band={1} />
       <SoundWave theme={theme} bands={bands} radius={4.25} band={2} />
-      {theme.objects.map((object, index) => <ClickableObject key={`${theme.id}-${object.name}`} name={object.name} kind={object.kind} color={[theme.primary, theme.secondary, theme.accent, theme.glow, theme.primary][index]} position={objectPositions[index]} bands={bands} onDiscover={onDiscover} />)}
+      {theme.objects.map((object, index) => {
+        const [x, y, z] = objectPositions[index]
+        return <ClickableObject key={`${theme.id}-${object.name}`} name={object.name} kind={object.kind} color={[theme.primary, theme.secondary, theme.accent, theme.glow, theme.primary][index]} position={[x * worldSpan, y, z * worldSpan]} bands={bands} onDiscover={onDiscover} />
+      })}
       {theme.id !== 'void' && <Sparkles count={theme.id === 'forest' ? 115 : 75} scale={[10, 4, 10]} size={2 + bands.treble * 7} speed={0.3 + bands.treble * 2.5 + bands.mid} color={theme.secondary} opacity={0.82} position={[0, 1.25, 0]} />}
     </group>
-    <CameraControls ref={controls} makeDefault minDistance={5} maxDistance={17} minPolarAngle={0.32} maxPolarAngle={1.52} smoothTime={0.7} dollySpeed={0.9} truckSpeed={0.5} />
+    <CameraControls ref={controls} makeDefault minDistance={9} maxDistance={180} minPolarAngle={0.22} maxPolarAngle={1.55} smoothTime={0.7} dollySpeed={1.2} truckSpeed={2.3} />
   </>
 }
 
 export default function World(props: WorldProps) {
   const route = cameraStops[props.theme.id]
-  return <Canvas shadows dpr={[1, 1.65]} camera={{ position: route.position, fov: 43 }} gl={{ antialias: true, alpha: false }}>
+  return <Canvas shadows dpr={[1, 1.65]} camera={{ position: route.position, fov: 52 }} gl={{ antialias: true, alpha: false }}>
     <Scene {...props} />
   </Canvas>
 }

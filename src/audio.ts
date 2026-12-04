@@ -1,8 +1,8 @@
-export type Bands = { bass: number; mid: number; treble: number; energy: number; beat: boolean }
+export type Bands = { bass: number; mid: number; treble: number; energy: number; beat: boolean; tempo: number }
 
-export const quietBands: Bands = { bass: 0, mid: 0, treble: 0, energy: 0, beat: false }
+export const quietBands: Bands = { bass: 0, mid: 0, treble: 0, energy: 0, beat: false, tempo: 110 }
 
-export function readBands(analyser: AnalyserNode, previousEnergy: number, lastBeatAt: number, sensitivity = 1.5): { bands: Bands; lastBeatAt: number } {
+export function readBands(analyser: AnalyserNode, previousEnergy: number, lastBeatAt: number, sensitivity = 1.5, previousTempo = 110): { bands: Bands; lastBeatAt: number } {
   const values = new Uint8Array(analyser.frequencyBinCount)
   analyser.getByteFrequencyData(values)
   const hzPerBin = analyser.context.sampleRate / analyser.fftSize
@@ -26,8 +26,15 @@ export function readBands(analyser: AnalyserNode, previousEnergy: number, lastBe
   const energy = bass * 0.5 + mid * 0.32 + treble * 0.18
   const now = performance.now()
   const beat = bass > Math.max(0.28, previousEnergy * 0.9) && now - lastBeatAt > 240
+  const beatInterval = now - lastBeatAt
+  const measuredTempo = beat && lastBeatAt > 0 && beatInterval > 0 ? clamp(60000 / beatInterval, 65, 180) : previousTempo
+  const tempo = beat && lastBeatAt > 0 ? previousTempo * 0.68 + measuredTempo * 0.32 : previousTempo
   return {
-    bands: { bass, mid, treble, energy, beat },
+    bands: { bass, mid, treble, energy, beat, tempo },
     lastBeatAt: beat ? now : lastBeatAt,
   }
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value))
 }

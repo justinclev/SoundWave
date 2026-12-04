@@ -70,7 +70,7 @@ function AppWorld({ onBack }: { onBack: () => void }) {
   const [discovery, setDiscovery] = useState<Discovery>(null)
   const [soundOn, setSoundOn] = useState(true)
   const [sensitivity, setSensitivity] = useState(1.5)
-  const [musicPilot, setMusicPilot] = useState(false)
+  const [musicPilot, setMusicPilot] = useState(true)
   const [beatsToTravel, setBeatsToTravel] = useState(0)
   const [traveling, setTraveling] = useState(false)
   const [trackQuery, setTrackQuery] = useState('electronic')
@@ -84,6 +84,7 @@ function AppWorld({ onBack }: { onBack: () => void }) {
   const sourceRef = useRef<MediaElementAudioSourceNode | null>(null)
   const energyRef = useRef(0)
   const lastBeatRef = useRef(0)
+  const tempoRef = useRef(110)
   const [selectedTrack, setSelectedTrack] = useState<ArchiveTrack | null>(null)
   const beatCountRef = useRef(0)
   const beatEdgeRef = useRef(false)
@@ -114,9 +115,10 @@ function AppWorld({ onBack }: { onBack: () => void }) {
       timer = window.setInterval(() => {
         const analyser = analyserRef.current
         if (!analyser) return
-        const result = readBands(analyser, energyRef.current, lastBeatRef.current, sensitivity)
+        const result = readBands(analyser, energyRef.current, lastBeatRef.current, sensitivity, tempoRef.current)
         energyRef.current = result.bands.energy
         lastBeatRef.current = result.lastBeatAt
+        tempoRef.current = result.bands.tempo
         setBands(result.bands)
       }, 45)
     }
@@ -136,7 +138,7 @@ function AppWorld({ onBack }: { onBack: () => void }) {
     if (!isPlaying || !musicPilot) { beatEdgeRef.current = bands.beat; return }
     if (bands.beat && !beatEdgeRef.current) {
       beatCountRef.current += 1
-      const progress = beatCountRef.current % 12
+      const progress = beatCountRef.current % 48
       setBeatsToTravel(progress)
       if (progress === 0) {
         const index = themes.findIndex((item) => item.id === theme.id)
@@ -198,11 +200,11 @@ function AppWorld({ onBack }: { onBack: () => void }) {
       <section className="scene-column">
         <div className="scene-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> YOUR WORLD, RIGHT NOW</div><h1>{theme.name}<span className="heading-period">.</span></h1><p>{theme.description}</p></div><div className="mood-pill"><Sparkles size={13} /> {theme.mood}</div></div>
         <div className="scene-frame">
-          <Suspense fallback={<div className="scene-loading"><LoaderCircle size={20} className="spinner" /><span>MAKING A LITTLE WORLD…</span></div>}><World theme={theme} bands={bands} onDiscover={(name) => discover(name)} musicPilot={musicPilot} /></Suspense>
+          <Suspense fallback={<div className="scene-loading"><LoaderCircle size={20} className="spinner" /><span>MAKING A LITTLE WORLD…</span></div>}><World theme={theme} bands={bands} onDiscover={(name) => discover(name)} musicPilot={musicPilot} isPlaying={isPlaying} /></Suspense>
           <AnimatePresence>{traveling && <motion.div className="world-hop" initial={{ opacity: 0, scale: 1.3, rotate: -5 }} animate={{ opacity: [0, 1, 0], scale: [1.3, 1, 0.86], rotate: [-5, 0, 4] }} exit={{ opacity: 0 }} transition={{ duration: .9 }}><span>WHOOSH!!</span><small>NEW WORLD AHEAD</small></motion.div>}</AnimatePresence>
           <div className="scene-vignette" />
           <div className="scene-corner scene-top-left"><span className="tiny-dot" /> {trackName === 'No track loaded' ? 'WAITING FOR A TRACK' : 'SOUND IS IN THE AIR'}</div>
-          <div className="scene-corner scene-top-right">DRAG TO ORBIT <span>·</span> SCROLL TO ZOOM</div>
+          <div className="scene-corner scene-top-right">DRAG TO LOOK <span>·</span> MIDDLE DRAG TO ROAM <span>·</span> SCROLL TO ZOOM</div>
         <div className="scene-caption"><span className="caption-wave"><AudioLines size={14} /></span><div><b>{theme.id === 'cyberpunk' ? 'Night, in full color' : theme.name}</b><small>{isPlaying ? 'Listening · the music is shaping the world' : 'A world is waiting for a song'}</small></div></div>
           <div className="sound-meter"><span className="meter-label">BASS</span><span className="meter-bar"><i style={{ width: `${Math.min(100, bands.bass * 230)}%`, background: theme.primary }} /></span><span className="meter-label">MID</span><span className="meter-bar"><i style={{ width: `${Math.min(100, bands.mid * 230)}%`, background: theme.secondary }} /></span><span className="meter-label">AIR</span><span className="meter-bar"><i style={{ width: `${Math.min(100, bands.treble * 230)}%`, background: theme.accent }} /></span></div>
           <AnimatePresence>{discovery && <motion.div className="discovery-card" initial={{ opacity: 0, y: 10, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8 }}><button onClick={() => setDiscovery(null)} aria-label="Close discovery"><X size={14} /></button><span className="discovery-symbol">✳</span><small>A LITTLE DISCOVERY</small><b>{discovery.title}</b><p>{discovery.note}</p></motion.div>}</AnimatePresence>
@@ -222,7 +224,7 @@ function AppWorld({ onBack }: { onBack: () => void }) {
       <aside className="side-panel">
         <div className="panel-title-row"><div><div className="eyebrow">MAKE IT YOURS</div><h2>Set the scene</h2></div><button className="icon-button panel-settings" title="World settings"><Settings2 size={16} /></button></div>
         <div className="ai-suggestion"><span className="ai-star"><Sparkles size={14} /></span><div><b>Let the song choose</b><small>SONG-INSPIRED · RULE-BASED</small></div><button className="suggest-button" title="Suggest a scene" onClick={() => travelToTheme(suggestTheme(trackName))}><Sparkles size={15} /></button></div>
-        <div className={`pilot-card ${musicPilot ? 'pilot-on' : ''}`}><div className="pilot-copy"><span className="pilot-symbol">✦</span><div><b>MUSIC PILOT</b><small>{musicPilot ? `WORLD HOP IN ${12 - beatsToTravel} BEATS` : 'LET THE BEAT DRIVE'}</small></div></div><button className="pilot-toggle" onClick={() => { setMusicPilot(!musicPilot); beatCountRef.current = 0; setBeatsToTravel(0) }}>{musicPilot ? 'ON' : 'OFF'}</button>{musicPilot && <div className="beat-track">{Array.from({ length: 12 }, (_, i) => <i key={i} className={i < beatsToTravel ? 'beat-lit' : ''} />)}</div>}</div>
+        <div className={`pilot-card ${musicPilot ? 'pilot-on' : ''}`}><div className="pilot-copy"><span className="pilot-symbol">✦</span><div><b>AUTO FLIGHT</b><small>{!musicPilot ? 'TRAVEL PAUSED' : isPlaying ? `FLYING · ${Math.round(bands.tempo)} BPM · WORLD HOP IN ${48 - beatsToTravel} BEATS` : 'READY · START A TRACK TO FLY'}</small></div></div><button className="pilot-toggle" aria-label={musicPilot ? 'Pause automatic travel' : 'Resume automatic travel'} onClick={() => { setMusicPilot(!musicPilot); beatCountRef.current = 0; setBeatsToTravel(0) }}>{musicPilot ? 'PAUSE' : 'GO'}</button>{musicPilot && <div className="beat-track">{Array.from({ length: 12 }, (_, i) => <i key={i} className={i < Math.floor(beatsToTravel / 4) ? 'beat-lit' : ''} />)}</div>}</div>
         <div className="section-label"><span>WORLDS</span><span>{String(themes.length).padStart(2, '0')} PLACES</span></div>
         <div className="theme-list">{themes.map((item, index) => <button key={item.id} className={`theme-option ${theme.id === item.id ? 'selected' : ''}`} onClick={() => travelToTheme(item)}><span className={`theme-thumb thumb-${item.id}`} style={{ '--swatch': item.primary, '--swatch-2': item.secondary } as CSSProperties}><span>{['◒', '✳', '❋', '✦', '◉', '☼'][index]}</span></span><span className="theme-text"><b>{item.name}</b><small>{item.mood}</small></span><span className="theme-select-dot">{theme.id === item.id && <i />}</span></button>)}</div>
         <button className="theme-more" onClick={() => setThemeOpen(!themeOpen)}>{themeOpen ? 'All six worlds are here' : 'Every world has a different rhythm'} <ChevronDown size={14} className={themeOpen ? 'turned' : ''} /></button>
@@ -238,7 +240,7 @@ function AppWorld({ onBack }: { onBack: () => void }) {
         {!searchingTracks && !hasSearched && <p className="archive-empty">Search for electronic, ambient, or an artist to start.</p>}
         {trackResults.length > 0 && <div className="track-results">{trackResults.map((track) => <button key={track.identifier} onClick={() => playArchiveTrack(track)}><span><Disc3 size={15} /></span><span><b>{track.title}</b><small>{track.creator} · {track.licenseName}</small></span><Play size={12} /></button>)}</div>}
         {selectedTrack && <p className="archive-attribution">Playing “{selectedTrack.title}” by {selectedTrack.creator}. <a href={selectedTrack.licenseUrl} target="_blank" rel="noreferrer">{selectedTrack.licenseName} license</a> · <a href={selectedTrack.detailUrl} target="_blank" rel="noreferrer">source</a></p>}
-        <div className="keyboard-hint"><span className="keycap">DRAG</span> orbit <span className="keycap">SCROLL</span> zoom</div>
+        <div className="keyboard-hint"><span className="keycap">LEFT DRAG</span> look <span className="keycap">MIDDLE DRAG</span> travel <span className="keycap">SCROLL</span> zoom</div>
       </aside>
     </div>
     <footer className="world-footer"><span>✳ SOUNDWAVE WORLD <small>PRE-BUILD 0.1</small></span><span>BUILT FROM THE THINGS YOU LOVE LISTENING TO</span><span>LET IT TAKE YOU SOMEWHERE <Heart size={11} /></span></footer>
